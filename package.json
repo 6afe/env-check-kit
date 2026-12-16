@@ -1,0 +1,52 @@
+{
+  "author": "Mohammed Alshehri (6afe)",
+  "bin": {
+    "env-check-kit": "./bin/env-check-kit.js"
+  },
+  "bugs": {
+    "url": "https://github.com/6afe/env-check-kit/issues"
+  },
+  "description": "Parse, validate and compare .env files; catch missing variables and leaked-looking secrets before deploy. Zero dependencies, with a CLI.",
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": {
+      "default": "./src/index.js",
+      "types": "./src/index.d.ts"
+    }
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "homepage": "https://github.com/6afe/env-check-kit#readme",
+  "keywords": [
+    "env",
+    "dotenv",
+    "environment-variables",
+    "validation",
+    "config",
+    "secrets",
+    "ci",
+    "cli"
+  ],
+  "license": "MIT",
+  "main": "./src/index.js",
+  "name": "env-check-kit",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/6afe/env-check-kit.git"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "type": "module",
+  "types": "./src/index.d.ts",
+  "version": "1.0.0"
+}
