@@ -74,6 +74,8 @@ const { values, entries, comments, duplicates, errors } =
   parseEnv('export PORT=8080 # http\nNAME="my app"\n');
 
 // Drift check between .env.example and .env:
+const exampleText = "DATABASE_URL=\nAPI_KEY=your-key-here\n";
+const actualText = "API_KEY=\n";
 const drift = compareEnv(exampleText, actualText);
 // { missing: ["DATABASE_URL"], extra: [], empty: ["API_KEY"], ok: false }
 
@@ -93,7 +95,7 @@ const warnings = findSuspiciousSecrets(exampleText);
 //    preview: "sk-… (24 chars)" }]
 
 // Safe-to-share copy:
-console.log(redactEnv(envText, { keep: ["NODE_ENV"] }));
+console.log(redactEnv(actualText, { keep: ["NODE_ENV"] }));
 
 // Serialize back, quoting only when needed:
 stringifyEnv({ NAME: "my app", PORT: "8080" });
@@ -107,7 +109,7 @@ stringifyEnv({ NAME: "my app", PORT: "8080" });
 | `parseEnv(text)` | Parse .env text → `{ values, entries, comments, duplicates, errors }` with line numbers |
 | `stringifyEnv(values)` | Serialize object/Map/entries to .env text with proper quoting |
 | `compareEnv(example, actual)` | Drift report: `{ missing, extra, empty, ok }` |
-| `validateEnv(values, schema)` | Type coercion (`string`/`number`/`boolean`/`url`/`email`/`port`), `required`, `pattern`, `enum`, `default` |
+| `validateEnv(values, schema)` | Type coercion (`string`/`number`/`integer`/`boolean`/`url`/`email`/`port`/`json`/`list`), `required`, `pattern`, `enum`, `default`, `min`/`max`/`minLength`/`maxLength` |
 | `findSuspiciousSecrets(text)` | Warnings for known token prefixes, private keys, JWTs, high-entropy values |
 | `redactEnv(text, options?)` | Mask values for safe sharing; `keep` leaves named keys visible |
 
@@ -135,3 +137,10 @@ npm test   # node --test, no dependencies to install
 ## License
 
 [MIT](LICENSE)
+
+## What's new in 1.1.0
+
+Schema types `integer`, `json` and `list` (comma-separated), rule
+constraints `min`/`max`/`minLength`/`maxLength`, and
+`validateEnv(values, schema, { allowUnknown: false })` to fail on
+undocumented variables.

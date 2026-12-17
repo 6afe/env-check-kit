@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0
+
+- New schema types: `integer`, `json`, `list`; new rule constraints
+  `min` / `max` / `minLength` / `maxLength`; `validateEnv` option
+  `{ allowUnknown: false }` to reject undocumented variables.
+- Fixed `__proto__` keys mutating the values object's prototype
+  instead of becoming an own property.
+- Global/sticky-flag `pattern` regexes no longer flip results
+  between calls via `lastIndex`.
+- Secret scan detects Anthropic (`sk-ant-`) and Hugging Face
+  (`hf_`) tokens.
+
 ## 1.0.0
 
 - Initial release.

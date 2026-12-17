@@ -49,7 +49,9 @@ export declare function compareEnv(
   actualText: EnvInput,
 ): CompareResult;
 
-export type EnvType = "string" | "number" | "boolean" | "url" | "email" | "port";
+export type EnvType =
+  | "string" | "number" | "integer" | "boolean" | "url" | "email" | "port"
+  | "json" | "list";
 
 export interface EnvRule {
   required?: boolean;
@@ -57,6 +59,12 @@ export interface EnvRule {
   pattern?: RegExp | string;
   enum?: Array<string | number | boolean>;
   default?: string | number | boolean;
+  /** Numeric bounds (number/integer/port types). */
+  min?: number;
+  max?: number;
+  /** Length bounds on the raw string value. */
+  minLength?: number;
+  maxLength?: number;
 }
 
 export type EnvSchema = Record<string, EnvRule>;
@@ -69,12 +77,13 @@ export interface ValidationError {
 export interface ValidationResult {
   valid: boolean;
   errors: ValidationError[];
-  values: Record<string, string | number | boolean | URL>;
+  values: Record<string, unknown>;
 }
 
 export declare function validateEnv(
   values: EnvInput,
   schema: EnvSchema,
+  options?: { allowUnknown?: boolean },
 ): ValidationResult;
 
 export interface SecretWarning {

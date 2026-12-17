@@ -117,6 +117,17 @@ function parseValue(firstChunk, lines, startIndex) {
  * `values` preserves first-seen key order; for duplicate keys the last
  * value wins and the key is listed in `duplicates`.
  */
+function setValue(values, key, value) {
+  // "__proto__" must become an own property, not mutate the prototype.
+  if (key === "__proto__") {
+    Object.defineProperty(values, key, {
+      value, enumerable: true, writable: true, configurable: true,
+    });
+  } else {
+    values[key] = value;
+  }
+}
+
 export function parseEnv(text) {
   const source = assertString(text).replace(/^\uFEFF/, "");
   const lines = source.split(/\r\n|\r|\n/);
@@ -144,8 +155,8 @@ export function parseEnv(text) {
           key, value: "", line: lineNumber,
           exported: Boolean(bare[1]), quote: null, comment: null,
         });
-        if (key in values && !duplicates.includes(key)) duplicates.push(key);
-        values[key] = "";
+        if (Object.hasOwn(values, key) && !duplicates.includes(key)) duplicates.push(key);
+        setValue(values, key, "");
         continue;
       }
       errors.push({ line: lineNumber, message: "not a KEY=value assignment" });
@@ -165,8 +176,8 @@ export function parseEnv(text) {
       quote: parsed.quote,
       comment: parsed.comment,
     });
-    if (key in values && !duplicates.includes(key)) duplicates.push(key);
-    values[key] = parsed.value;
+    if (Object.hasOwn(values, key) && !duplicates.includes(key)) duplicates.push(key);
+    setValue(values, key, parsed.value);
     i += parsed.consumed;
   }
 
@@ -234,10 +245,10 @@ export function compareEnv(exampleText, actualText) {
   const missing = [];
   const empty = [];
   for (const key of Object.keys(example)) {
-    if (!(key in actual)) missing.push(key);
+    if (!Object.hasOwn(actual, key)) missing.push(key);
     else if (actual[key] === "") empty.push(key);
   }
-  const extra = Object.keys(actual).filter((key) => !(key in example));
+  const extra = Object.keys(actual).filter((key) => !Object.hasOwn(example, key));
   return { missing, extra, empty, ok: missing.length === 0 && empty.length === 0 };
 }
 
@@ -284,6 +295,26 @@ function coerceValue(name, raw, rule, errors) {
         return raw;
       }
     }
+    case "integer": {
+      const num = Number(raw);
+      if (raw.trim() === "" || !Number.isInteger(num)) {
+        errors.push({ name, message: "must be an integer" });
+        return raw;
+      }
+      return num;
+    }
+    case "json": {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        errors.push({ name, message: "must be valid JSON" });
+        return raw;
+      }
+    }
+    case "list": {
+      // Comma-separated; items trimmed, empties dropped.
+      return raw.split(",").map((item) => item.trim()).filter((item) => item !== "");
+    }
     case "email": {
       if (!EMAIL_PATTERN.test(raw.trim())) {
         errors.push({ name, message: "must be a valid email address" });
@@ -306,13 +337,20 @@ function coerceValue(name, raw, rule, errors) {
  *
  * @returns {{valid: boolean, errors: Array<{name, message}>, values: object}}
  */
-export function validateEnv(values, schema) {
+export function validateEnv(values, schema, options = {}) {
   const input = toValues(values);
   if (!schema || typeof schema !== "object") {
     throw new TypeError("schema must be an object");
   }
   const errors = [];
   const result = { ...input };
+  if (options.allowUnknown === false) {
+    for (const key of Object.keys(input)) {
+      if (!Object.hasOwn(schema, key)) {
+        errors.push({ name: key, message: "is not in the schema (unknown variable)" });
+      }
+    }
+  }
 
   for (const [name, rule] of Object.entries(schema)) {
     if (!rule || typeof rule !== "object") {
@@ -338,9 +376,27 @@ export function validateEnv(values, schema) {
     result[name] = coerced;
     if (errors.length > before) continue;
 
+    if (rule.min !== undefined && typeof coerced === "number" && coerced < rule.min) {
+      errors.push({ name, message: `must be >= ${rule.min}` });
+      continue;
+    }
+    if (rule.max !== undefined && typeof coerced === "number" && coerced > rule.max) {
+      errors.push({ name, message: `must be <= ${rule.max}` });
+      continue;
+    }
+    if (rule.minLength !== undefined && String(raw).length < rule.minLength) {
+      errors.push({ name, message: `must be at least ${rule.minLength} characters` });
+      continue;
+    }
+    if (rule.maxLength !== undefined && String(raw).length > rule.maxLength) {
+      errors.push({ name, message: `must be at most ${rule.maxLength} characters` });
+      continue;
+    }
     if (rule.pattern !== undefined) {
+      // Rebuild without g/y so a stateful regex can't flip results
+      // between calls via lastIndex.
       const pattern = rule.pattern instanceof RegExp
-        ? rule.pattern
+        ? new RegExp(rule.pattern.source, rule.pattern.flags.replace(/[gy]/g, ""))
         : new RegExp(rule.pattern);
       if (!pattern.test(String(raw))) {
         errors.push({ name, message: `must match pattern ${pattern}` });
@@ -360,7 +416,9 @@ export function validateEnv(values, schema) {
 
 const KNOWN_SECRET_PATTERNS = [
   { reason: "looks like a private key", pattern: /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/ },
+  { reason: "looks like an Anthropic API key (sk-ant-)", pattern: /\bsk-ant-[A-Za-z0-9_-]{16,}/ },
   { reason: "looks like an OpenAI-style API key (sk-)", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}/ },
+  { reason: "looks like a Hugging Face token (hf_)", pattern: /\bhf_[A-Za-z0-9]{20,}/ },
   { reason: "looks like a GitHub token (ghp_/gho_/github_pat_)", pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}/ },
   { reason: "looks like an AWS access key id (AKIA)", pattern: /\bAKIA[0-9A-Z]{16}\b/ },
   { reason: "looks like a Slack token (xox)", pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}/ },
