@@ -1,5 +1,5 @@
 /**
- * env-check-kit
+ * raqib · رقيب (formerly env-check-kit)
  * Parse, validate and compare .env files, and catch missing variables
  * and leaked-looking secrets before deploy. Zero dependencies.
  *
@@ -579,6 +579,228 @@ export function redactEnv(text, options = {}) {
   return output.join("\n").replace(/\n+$/, "") + "\n";
 }
 
+/* ------------------------------------------------------------------ */
+/* Diff, production guard, merge, schema inference (v1.2.0)           */
+/* ------------------------------------------------------------------ */
+
+function previewValue(value) {
+  if (value === "") return "(empty)";
+  return maskPreview(value);
+}
+
+/**
+ * Diff two environments (e.g. staging vs production, or yesterday's
+ * .env vs today's). Values are masked by default so the diff is safe
+ * to paste into a PR or chat; pass `{ reveal: true }` to include the
+ * raw values. Key order follows first appearance (left, then right).
+ *
+ * @returns {{added: Array, removed: Array, changed: Array,
+ *   unchanged: string[], ok: boolean,
+ *   summary: {added: number, removed: number, changed: number, unchanged: number}}}
+ * `ok` is true when the two environments are identical.
+ */
+export function diffEnv(leftText, rightText, options = {}) {
+  const left = toValues(leftText, "leftText");
+  const right = toValues(rightText, "rightText");
+  const reveal = options.reveal === true;
+  const added = [];
+  const removed = [];
+  const changed = [];
+  const unchanged = [];
+
+  for (const key of Object.keys(left)) {
+    if (!Object.hasOwn(right, key)) {
+      removed.push(reveal ? { key, value: left[key] } : { key, preview: previewValue(left[key]) });
+    } else if (left[key] !== right[key]) {
+      changed.push(reveal
+        ? { key, from: left[key], to: right[key] }
+        : { key, fromPreview: previewValue(left[key]), toPreview: previewValue(right[key]) });
+    } else {
+      unchanged.push(key);
+    }
+  }
+  for (const key of Object.keys(right)) {
+    if (!Object.hasOwn(left, key)) {
+      added.push(reveal ? { key, value: right[key] } : { key, preview: previewValue(right[key]) });
+    }
+  }
+  return {
+    added, removed, changed, unchanged,
+    ok: added.length === 0 && removed.length === 0 && changed.length === 0,
+    summary: {
+      added: added.length, removed: removed.length,
+      changed: changed.length, unchanged: unchanged.length,
+    },
+  };
+}
+
+const LOCAL_HOST_PATTERN = /^(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?::\d+)?(?:[/?#]|$)/i;
+const WEAK_SECRET_VALUES = new Set([
+  "secret", "password", "changeme", "change-me", "admin", "letmein",
+  "123456", "12345678", "default", "test", "dev", "development",
+]);
+
+/**
+ * Production-readiness guard: the checks you want to fail a deploy.
+ *
+ * options: {
+ *   required: string[]        — keys that must exist and be non-empty
+ *   requiredInProd: string[]  — alias of `required`
+ *   minSecretLength: number   — default 16, for secret-sounding keys
+ *   allowHttp: boolean        — default false; plain http:// URLs warn
+ *   expectNodeEnv: string|false — default "production"; false skips
+ * }
+ *
+ * Catches missing/empty required keys, placeholder values, weak or
+ * short secrets, debug flags left on, localhost / plain-http URLs,
+ * and a NODE_ENV that is not production. Messages never echo values.
+ *
+ * @returns {{ok: boolean,
+ *   errors: Array<{name: string, code: string, message: string}>,
+ *   warnings: Array<{name: string, code: string, message: string}>}}
+ */
+export function checkProduction(values, options = {}) {
+  const input = toValues(values);
+  const required = [...(options.required ?? []), ...(options.requiredInProd ?? [])];
+  const minSecretLength = options.minSecretLength ?? 16;
+  const expectNodeEnv = options.expectNodeEnv === undefined ? "production" : options.expectNodeEnv;
+  const errors = [];
+  const warnings = [];
+  const error = (name, code, message) => errors.push({ name, code, message });
+  const warn = (name, code, message) => warnings.push({ name, code, message });
+
+  for (const name of required) {
+    if (!Object.hasOwn(input, name)) {
+      error(name, "required-missing", "is required in production but missing");
+    } else if (String(input[name]).trim() === "") {
+      error(name, "required-empty", "is required in production but empty");
+    }
+  }
+
+  if (expectNodeEnv !== false && Object.hasOwn(input, "NODE_ENV") &&
+      String(input.NODE_ENV).trim().toLowerCase() !== String(expectNodeEnv).toLowerCase()) {
+    warn("NODE_ENV", "node-env", `is not "${expectNodeEnv}" — production-only optimizations and guards may be off`);
+  }
+
+  for (const [name, rawValue] of Object.entries(input)) {
+    const value = String(rawValue);
+    const trimmed = value.trim();
+    if (trimmed === "") continue;
+
+    if (PLACEHOLDER_PATTERN.test(trimmed) ||
+        (SECRET_KEY_PATTERN.test(name) && WEAK_SECRET_VALUES.has(trimmed.toLowerCase()))) {
+      error(name, "placeholder", "still holds a placeholder/example value");
+      continue;
+    }
+    if (/^(DEBUG|VERBOSE|TRACE)$/i.test(name) || /_DEBUG$/i.test(name)) {
+      if (["true", "1", "yes", "on"].includes(trimmed.toLowerCase())) {
+        warn(name, "debug-on", "debug flag is enabled in production");
+      }
+    }
+    if (SECRET_KEY_PATTERN.test(name)) {
+      if (trimmed.length < minSecretLength) {
+        error(name, "weak-secret", `secret is shorter than ${minSecretLength} characters`);
+      } else if (new Set(trimmed).size <= 4) {
+        warn(name, "low-entropy-secret", "secret uses very few distinct characters");
+      }
+    }
+    const urlMatch = trimmed.match(/^(https?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/([^/?#\s]+)/i);
+    if (urlMatch) {
+      const [, scheme, authority] = urlMatch;
+      const host = authority.includes("@") ? authority.slice(authority.lastIndexOf("@") + 1) : authority;
+      if (LOCAL_HOST_PATTERN.test(host)) {
+        error(name, "localhost-url", "points at localhost — production will not reach it");
+      } else if (scheme.toLowerCase() === "http" && options.allowHttp !== true) {
+        warn(name, "http-url", "uses plain http:// instead of https://");
+      }
+      if (authority.includes("@")) {
+        const password = authority.slice(0, authority.lastIndexOf("@")).split(":").slice(1).join(":");
+        if (password && WEAK_SECRET_VALUES.has(password.toLowerCase())) {
+          error(name, "weak-url-password", "URL embeds a weak/default password");
+        }
+      }
+    } else if (LOCAL_HOST_PATTERN.test(trimmed.replace(/^https?:\/\//i, "")) &&
+               /^(?:https?:\/\/)?(?:localhost|127\.)/i.test(trimmed)) {
+      error(name, "localhost-url", "points at localhost — production will not reach it");
+    }
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+/**
+ * Merge several .env sources left-to-right; later sources win, like
+ * layered `.env` + `.env.production` + platform overrides. Accepts
+ * text, parse results, Maps, or plain objects.
+ *
+ * @returns {{values: Record<string,string>, overridden: string[],
+ *   sources: Record<string, number>}}
+ * `sources[key]` is the index of the source that supplied the value;
+ * `overridden` lists keys an earlier source set that a later one replaced.
+ */
+export function mergeEnv(...sources) {
+  if (sources.length === 0) throw new TypeError("mergeEnv needs at least one source");
+  const values = {};
+  const sourceOf = {};
+  const overridden = [];
+  sources.forEach((source, index) => {
+    const parsed = toValues(source, `sources[${index}]`);
+    for (const [key, value] of Object.entries(parsed)) {
+      if (Object.hasOwn(values, key) && !overridden.includes(key)) overridden.push(key);
+      setValue(values, key, String(value));
+      sourceOf[key] = index;
+    }
+  });
+  return { values, overridden, sources: sourceOf };
+}
+
+function inferType(name, value) {
+  const trimmed = value.trim();
+  if (trimmed === "") return "string";
+  if (/^(true|false|yes|no|on|off)$/i.test(trimmed)) return "boolean";
+  if (/(^|_)PORT$/i.test(name) && /^\d+$/.test(trimmed)) {
+    const port = Number(trimmed);
+    if (port >= 1 && port <= 65535) return "port";
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(trimmed)) {
+    try { new URL(trimmed); return "url"; } catch { /* fall through */ }
+  }
+  if (/^[^\s@:/]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return "email";
+  if (/^-?\d+$/.test(trimmed)) return "integer";
+  if (/^-?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return "number";
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try { JSON.parse(trimmed); return "json"; } catch { /* fall through */ }
+  }
+  if (trimmed.includes(",") && trimmed.split(",").every((item) => item.trim() !== "")) {
+    return "list";
+  }
+  return "string";
+}
+
+/**
+ * Infer a `validateEnv` schema from an existing .env (e.g. generate
+ * `env.schema.json` from the file that already works, then tighten
+ * it by hand). Types are guessed from values — port, url, email,
+ * boolean, integer, number, json, list, string. Secret-sounding
+ * keys get a `minLength` and are marked required; empty values are
+ * left optional. No values are copied into the schema.
+ */
+export function inferSchema(values, options = {}) {
+  const input = toValues(values);
+  const schema = {};
+  for (const [name, rawValue] of Object.entries(input)) {
+    const value = String(rawValue);
+    const rule = { type: inferType(name, value) };
+    if (value.trim() !== "") rule.required = true;
+    if (SECRET_KEY_PATTERN.test(name) && value.trim() !== "") {
+      rule.minLength = options.minSecretLength ?? 16;
+    }
+    schema[name] = rule;
+  }
+  return schema;
+}
+
 export default {
   parseEnv,
   stringifyEnv,
@@ -586,4 +808,8 @@ export default {
   validateEnv,
   findSuspiciousSecrets,
   redactEnv,
+  diffEnv,
+  checkProduction,
+  mergeEnv,
+  inferSchema,
 };

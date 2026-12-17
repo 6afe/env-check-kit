@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+- **Rebrand: `env-check-kit` is now `@6afe/raqib`** (رقيب, "watcher"). Same
+  API; the `env-check-kit` CLI name remains as an alias.
+- `diffEnv` — added/removed/changed between two environments,
+  values masked by default (`{ reveal: true }` to show).
+- `checkProduction` — production guard: required-in-prod keys,
+  placeholders, weak/short secrets, localhost and plain-http URLs,
+  debug flags, `NODE_ENV`; coded errors/warnings, values never echoed.
+- `mergeEnv` — layered sources (later wins) with provenance.
+- `inferSchema` — guess a `validateEnv` schema from an existing .env.
+- CLI: `diff`, `prod`, and `schema` commands.
+
 ## 1.1.0
 
 - New schema types: `integer`, `json`, `list`; new rule constraints

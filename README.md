@@ -1,4 +1,9 @@
-# env-check-kit
+# raqib · رقيب
+
+> **raqib** (رقيب, "watcher") — a watcher over your `.env` before deploy.
+> Formerly `env-check-kit`; same API, new name. The old package name
+> and `env-check-kit` CLI alias still work, but new installs should
+> use `@6afe/raqib`.
 
 Parse, validate and compare `.env` files — catch missing variables and
 leaked-looking secrets **before** deploy. Zero dependencies, ESM,
@@ -6,7 +11,7 @@ Node ≥ 18, TypeScript types included, with a CLI for CI.
 
 The classic deploy failure: `.env.example` gained `DATABASE_URL` last
 week, production `.env` never did, and the app crashes at 3am.
-`env-check-kit` turns that into a failing CI step instead. It also
+`raqib` turns that into a failing CI step instead. It also
 warns when a real-looking secret (an `sk-…` key, a `ghp_…` token, a
 private key) is committed in `.env.example`, and can redact a file so
 it is safe to paste into a bug report. Error messages and warnings
@@ -15,9 +20,9 @@ never echo full values.
 ## Install
 
 ```bash
-npm install env-check-kit
+npm install @6afe/raqib
 # or use the CLI without installing:
-npx env-check-kit check .env.example .env
+npx @6afe/raqib check .env.example .env
 ```
 
 ## CLI
@@ -25,21 +30,31 @@ npx env-check-kit check .env.example .env
 ```bash
 # Fail CI when .env drifts from .env.example (missing/empty vars,
 # or suspicious secrets committed in the example):
-npx env-check-kit check .env.example .env
-npx env-check-kit check .env.example .env --strict   # extra vars also fail
-npx env-check-kit check .env.example .env --json
+npx @6afe/raqib check .env.example .env
+npx @6afe/raqib check .env.example .env --strict   # extra vars also fail
+npx @6afe/raqib check .env.example .env --json
 
 # Validate parse errors + suspicious secrets, optionally against a schema:
-npx env-check-kit validate .env --schema env.schema.json
+npx @6afe/raqib validate .env --schema env.schema.json
 
 # Scan a file for committed-looking secrets:
-npx env-check-kit secrets .env.example
+npx @6afe/raqib secrets .env.example
 
 # Print a shareable, masked copy:
-npx env-check-kit redact .env --keep NODE_ENV,PORT
+npx @6afe/raqib redact .env --keep NODE_ENV,PORT
 
 # List parsed keys (values masked unless --show-values):
-npx env-check-kit parse .env --json
+npx @6afe/raqib parse .env --json
+
+# Diff two environments (staging vs production), values masked:
+npx @6afe/raqib diff .env.staging .env.production
+
+# Production-readiness guard (required keys, placeholders, weak
+# secrets, localhost/http URLs, debug flags, NODE_ENV):
+npx @6afe/raqib prod .env.production --require DATABASE_URL,API_KEY
+
+# Infer a schema from the .env that already works:
+npx @6afe/raqib schema .env > env.schema.json
 ```
 
 Exit codes: `0` ok, `1` problems found, `2` usage/IO error.
@@ -66,7 +81,7 @@ import {
   validateEnv,
   findSuspiciousSecrets,
   redactEnv,
-} from "env-check-kit";
+} from "@6afe/raqib";
 
 // Parse: quotes, escapes, export prefix, inline comments,
 // multiline values, duplicate + error reporting with line numbers.
@@ -112,6 +127,10 @@ stringifyEnv({ NAME: "my app", PORT: "8080" });
 | `validateEnv(values, schema)` | Type coercion (`string`/`number`/`integer`/`boolean`/`url`/`email`/`port`/`json`/`list`), `required`, `pattern`, `enum`, `default`, `min`/`max`/`minLength`/`maxLength` |
 | `findSuspiciousSecrets(text)` | Warnings for known token prefixes, private keys, JWTs, high-entropy values |
 | `redactEnv(text, options?)` | Mask values for safe sharing; `keep` leaves named keys visible |
+| `diffEnv(left, right, options?)` | Environment diff: `{ added, removed, changed, unchanged, summary }`, values masked unless `{ reveal: true }` |
+| `checkProduction(values, options?)` | Deploy guard: required-in-prod keys, placeholders, weak/short secrets, localhost & plain-http URLs, debug flags, `NODE_ENV` — `{ ok, errors, warnings }` with codes |
+| `mergeEnv(...sources)` | Layer `.env` sources (later wins) with override list and per-key provenance |
+| `inferSchema(values)` | Guess a `validateEnv` schema (port/url/email/boolean/…) from an existing `.env`; secret keys get `minLength`, no values copied |
 
 Notes:
 
@@ -138,9 +157,11 @@ npm test   # node --test, no dependencies to install
 
 [MIT](LICENSE)
 
-## What's new in 1.1.0
+## What's new in 1.2.0
 
-Schema types `integer`, `json` and `list` (comma-separated), rule
-constraints `min`/`max`/`minLength`/`maxLength`, and
-`validateEnv(values, schema, { allowUnknown: false })` to fail on
-undocumented variables.
+**Rebrand: `env-check-kit` is now `@6afe/raqib`** (the old CLI name remains
+as an alias). New: `diffEnv` (masked environment diffs),
+`checkProduction` (required-in-prod + placeholder/weak-secret/
+localhost/debug guard), `mergeEnv` (layered sources with
+provenance), and `inferSchema`. CLI gains `diff`, `prod`, and
+`schema` commands.

@@ -105,12 +105,80 @@ export interface RedactOptions {
 
 export declare function redactEnv(text: string, options?: RedactOptions): string;
 
-declare const envCheckKit: {
+export interface EnvDiff {
+  added: Array<{ key: string; preview?: string; value?: string }>;
+  removed: Array<{ key: string; preview?: string; value?: string }>;
+  changed: Array<{
+    key: string;
+    fromPreview?: string;
+    toPreview?: string;
+    from?: string;
+    to?: string;
+  }>;
+  unchanged: string[];
+  ok: boolean;
+  summary: { added: number; removed: number; changed: number; unchanged: number };
+}
+
+/** Diff two environments; values masked unless reveal: true. */
+export declare function diffEnv(
+  left: EnvInput,
+  right: EnvInput,
+  options?: { reveal?: boolean },
+): EnvDiff;
+
+export interface ProductionIssue {
+  name: string;
+  code: string;
+  message: string;
+}
+
+export interface ProductionCheck {
+  ok: boolean;
+  errors: ProductionIssue[];
+  warnings: ProductionIssue[];
+}
+
+export interface ProductionOptions {
+  required?: string[];
+  /** Alias of required. */
+  requiredInProd?: string[];
+  minSecretLength?: number;
+  allowHttp?: boolean;
+  expectNodeEnv?: string | false;
+}
+
+/** Production-readiness guard for deploys. Never echoes values. */
+export declare function checkProduction(
+  values: EnvInput,
+  options?: ProductionOptions,
+): ProductionCheck;
+
+export interface MergedEnv {
+  values: Record<string, string>;
+  overridden: string[];
+  sources: Record<string, number>;
+}
+
+/** Merge layered .env sources; later sources win. */
+export declare function mergeEnv(...sources: EnvInput[]): MergedEnv;
+
+/** Infer a validateEnv schema from an existing .env. */
+export declare function inferSchema(
+  values: EnvInput,
+  options?: { minSecretLength?: number },
+): EnvSchema;
+
+declare const raqib: {
   parseEnv: typeof parseEnv;
   stringifyEnv: typeof stringifyEnv;
   compareEnv: typeof compareEnv;
   validateEnv: typeof validateEnv;
   findSuspiciousSecrets: typeof findSuspiciousSecrets;
   redactEnv: typeof redactEnv;
+  diffEnv: typeof diffEnv;
+  checkProduction: typeof checkProduction;
+  mergeEnv: typeof mergeEnv;
+  inferSchema: typeof inferSchema;
 };
-export default envCheckKit;
+export default raqib;

@@ -1,12 +1,13 @@
 {
   "author": "Mohammed Alshehri (6afe)",
   "bin": {
+    "raqib": "./bin/raqib.js",
     "env-check-kit": "./bin/env-check-kit.js"
   },
   "bugs": {
     "url": "https://github.com/6afe/env-check-kit/issues"
   },
-  "description": "Parse, validate and compare .env files; catch missing variables and leaked-looking secrets before deploy. Zero dependencies, with a CLI.",
+  "description": "raqib (رقيب, \"watcher\") — a watcher over your .env: parse, validate, diff environments, production-readiness checks, and catch leaked-looking secrets before deploy. Formerly env-check-kit. Zero dependencies, with a CLI for CI.",
   "engines": {
     "node": ">=18"
   },
@@ -24,6 +25,7 @@
   ],
   "homepage": "https://github.com/6afe/env-check-kit#readme",
   "keywords": [
+    "raqib",
     "env",
     "dotenv",
     "environment-variables",
@@ -31,11 +33,14 @@
     "config",
     "secrets",
     "ci",
-    "cli"
+    "cli",
+    "diff",
+    "production",
+    "deploy"
   ],
   "license": "MIT",
   "main": "./src/index.js",
-  "name": "env-check-kit",
+  "name": "@6afe/raqib",
   "publishConfig": {
     "access": "public"
   },
@@ -48,5 +53,5 @@
   },
   "type": "module",
   "types": "./src/index.d.ts",
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

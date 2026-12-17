@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve env-check-kit.
+Thanks for helping improve raqib.
 
 ## Development
 
@@ -23,4 +23,4 @@ please keep it that way.
 ## Reporting issues
 
 Open an issue with a minimal `.env` snippet. Run it through
-`npx env-check-kit redact .env` first so no real values are shared.
+`npx @6afe/raqib redact .env` first so no real values are shared.
