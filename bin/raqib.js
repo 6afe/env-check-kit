@@ -7,11 +7,13 @@
  *   raqib redact .env
  *   raqib parse .env [--json] [--show-values]
  *   raqib secrets .env.example
+ *   raqib expand .env | raqib example .env | raqib watch .env.example .env
  *
  * Exit codes: 0 = ok, 1 = problems found, 2 = usage / IO error.
  * Use "-" as a file name to read from stdin.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, watch } from "node:fs";
+import { dirname, basename, resolve } from "node:path";
 import {
   parseEnv,
   compareEnv,
@@ -21,9 +23,11 @@ import {
   diffEnv,
   checkProduction,
   inferSchema,
+  expandEnv,
+  generateExample,
 } from "../src/index.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 const HELP = `raqib ${VERSION} — guard your .env before deploy (formerly env-check-kit)
 
@@ -49,6 +53,15 @@ Usage:
   raqib schema <file>
       Print a validateEnv schema inferred from an existing .env.
 
+  raqib expand <file> [--with-env] [--prefer-env] [--show-values] [--json]
+      Resolve $VAR / \${VAR} / \${VAR:-default} references; fail on
+      undefined or circular references. Names only unless --show-values.
+  raqib example <file> [--keep KEY,KEY] [--placeholder TEXT]
+      Print a .env.example made from <file>: values blanked, comments
+      and layout kept.
+  raqib watch <example> <actual> [--strict]
+      Re-run check whenever either file changes (Ctrl+C to stop).
+
 Use "-" to read a file from stdin.
 Exit codes: 0 ok, 1 problems found, 2 usage/IO error.`;
 
@@ -70,7 +83,7 @@ function parseArgs(argv) {
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--schema" || arg === "--keep" || arg === "--require") {
+    if (arg === "--schema" || arg === "--keep" || arg === "--require" || arg === "--placeholder") {
       if (i + 1 >= argv.length) fail(`${arg} needs a value`);
       flags[arg.slice(2)] = argv[++i];
     } else if (arg.startsWith("--")) {
@@ -89,6 +102,37 @@ function printSecretWarnings(warnings) {
   }
 }
 
+function runCheck(examplePath, actualPath, flags, read) {
+  const exampleText = read(examplePath);
+  const actualText = read(actualPath);
+  const result = compareEnv(exampleText, actualText);
+  const secrets = findSuspiciousSecrets(exampleText);
+  const failed =
+    result.missing.length > 0 ||
+    result.empty.length > 0 ||
+    secrets.length > 0 ||
+    (flags.strict && result.extra.length > 0);
+  if (flags.json) {
+    console.log(JSON.stringify({ ...result, secrets, ok: !failed }, null, 2));
+  } else {
+    if (result.missing.length) {
+      console.log(`Missing in ${actualPath}:\n${result.missing.map((k) => `  - ${k}`).join("\n")}`);
+    }
+    if (result.empty.length) {
+      console.log(`Empty in ${actualPath}:\n${result.empty.map((k) => `  - ${k}`).join("\n")}`);
+    }
+    if (result.extra.length) {
+      console.log(`Extra in ${actualPath} (not in ${examplePath}):\n${result.extra.map((k) => `  - ${k}`).join("\n")}`);
+    }
+    if (secrets.length) {
+      console.log(`Suspicious secrets in ${examplePath}:`);
+      printSecretWarnings(secrets);
+    }
+    console.log(failed ? "✗ env check failed" : "✓ env check passed");
+  }
+  return Boolean(failed);
+}
+
 const [command, ...rest] = process.argv.slice(2);
 
 if (!command || command === "--help" || command === "-h" || command === "help") {
@@ -105,35 +149,77 @@ const { positional, flags } = parseArgs(rest);
 switch (command) {
   case "check": {
     if (positional.length !== 2) fail("usage: raqib check <example> <actual>");
+    process.exit(runCheck(positional[0], positional[1], flags, readInput) ? 1 : 0);
+    break;
+  }
+
+  case "watch": {
+    if (positional.length !== 2) fail("usage: raqib watch <example> <actual>");
     const [examplePath, actualPath] = positional;
-    const exampleText = readInput(examplePath);
-    const actualText = readInput(actualPath);
-    const result = compareEnv(exampleText, actualText);
-    const secrets = findSuspiciousSecrets(exampleText);
-    const failed =
-      result.missing.length > 0 ||
-      result.empty.length > 0 ||
-      secrets.length > 0 ||
-      (flags.strict && result.extra.length > 0);
-    if (flags.json) {
-      console.log(JSON.stringify({ ...result, secrets, ok: !failed }, null, 2));
-    } else {
-      if (result.missing.length) {
-        console.log(`Missing in ${actualPath}:\n${result.missing.map((k) => `  - ${k}`).join("\n")}`);
+    const soft = (path) => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch (error) {
+        throw new Error(`cannot read ${path}: ${error.message}`);
       }
-      if (result.empty.length) {
-        console.log(`Empty in ${actualPath}:\n${result.empty.map((k) => `  - ${k}`).join("\n")}`);
+    };
+    const run = () => {
+      console.log(`\n[${new Date().toLocaleTimeString()}] checking ${actualPath}`);
+      try {
+        runCheck(examplePath, actualPath, flags, soft);
+      } catch (error) {
+        console.log(`error: ${error.message}`);
       }
-      if (result.extra.length) {
-        console.log(`Extra in ${actualPath} (not in ${examplePath}):\n${result.extra.map((k) => `  - ${k}`).join("\n")}`);
-      }
-      if (secrets.length) {
-        console.log(`Suspicious secrets in ${examplePath}:`);
-        printSecretWarnings(secrets);
-      }
-      console.log(failed ? "✗ env check failed" : "✓ env check passed");
+    };
+    run();
+    let timer = null;
+    const names = new Set([basename(examplePath), basename(actualPath)]);
+    for (const dir of new Set([dirname(resolve(examplePath)), dirname(resolve(actualPath))])) {
+      watch(dir, (_event, file) => {
+        if (file && !names.has(String(file))) return;
+        clearTimeout(timer);
+        timer = setTimeout(run, 150);
+      });
     }
-    process.exit(failed ? 1 : 0);
+    console.log("watching for changes (Ctrl+C to stop)");
+    break;
+  }
+
+  case "expand": {
+    if (positional.length !== 1) fail("usage: raqib expand <file>");
+    const result = expandEnv(readInput(positional[0]), {
+      env: flags["with-env"] || flags["prefer-env"] ? process.env : {},
+      preferEnv: Boolean(flags["prefer-env"]),
+    });
+    const show = Boolean(flags["show-values"]);
+    if (flags.json) {
+      const values = {};
+      for (const [key, value] of Object.entries(result.values)) {
+        values[key] = show || value === "" ? value : "***";
+      }
+      console.log(JSON.stringify({ ...result, values }, null, 2));
+    } else {
+      for (const key of result.expanded) {
+        console.log(`  expanded ${key}${show ? `=${result.values[key]}` : ""}`);
+      }
+      for (const { key, ref } of result.unresolved) {
+        console.log(`  [error] ${key}: undefined reference ${ref}`);
+      }
+      for (const cycle of result.cycles) {
+        console.log(`  [error] circular reference ${cycle.join(" -> ")}`);
+      }
+      console.log(result.ok ? "✓ all references resolve" : "✗ reference problems found");
+    }
+    process.exit(result.ok ? 0 : 1);
+    break;
+  }
+
+  case "example": {
+    if (positional.length !== 1) fail("usage: raqib example <file>");
+    const keep = flags.keep ? String(flags.keep).split(",").filter(Boolean) : [];
+    const placeholder = typeof flags.placeholder === "string" ? flags.placeholder : "";
+    process.stdout.write(generateExample(readInput(positional[0]), { keep, placeholder }));
+    process.exit(0);
     break;
   }
 

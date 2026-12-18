@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0
+
+- `expandEnv` — resolve `$VAR`, `${VAR}`, `${VAR:-default}` and
+  `${VAR-default}` references between values (dotenv-expand style).
+  Single-quoted values and `\$` stay literal; optional `env` /
+  `preferEnv` options; undefined and circular references are reported
+  by key name only, never by value.
+- `generateExample` — build a `.env.example` from a real `.env`
+  (values blanked, comments/blank lines/`export` kept, `keep` and
+  `placeholder` options).
+- CLI: `expand`, `example` and `watch` (re-runs `check` on every change
+  to either file).
+- `parseEnv` entries now include `endLine` (additive).
+- Tests: CLI tests no longer fail on Windows paths with spaces
+  (`fileURLToPath` instead of `URL.pathname`).
+
 ## 1.2.0
 
 - **Rebrand: `env-check-kit` is now `@6afe/raqib`** (رقيب, "watcher"). Same

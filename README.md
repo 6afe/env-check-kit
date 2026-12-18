@@ -55,6 +55,15 @@ npx @6afe/raqib prod .env.production --require DATABASE_URL,API_KEY
 
 # Infer a schema from the .env that already works:
 npx @6afe/raqib schema .env > env.schema.json
+
+# Check ${VAR} / $VAR references resolve (names only, no values printed):
+npx @6afe/raqib expand .env            # add --with-env to resolve against process.env
+
+# Make a .env.example from your .env (values blanked, comments kept):
+npx @6afe/raqib example .env --keep NODE_ENV,PORT > .env.example
+
+# Re-run the check every time either file changes:
+npx @6afe/raqib watch .env.example .env
 ```
 
 Exit codes: `0` ok, `1` problems found, `2` usage/IO error.
@@ -130,11 +139,13 @@ stringifyEnv({ NAME: "my app", PORT: "8080" });
 | `diffEnv(left, right, options?)` | Environment diff: `{ added, removed, changed, unchanged, summary }`, values masked unless `{ reveal: true }` |
 | `checkProduction(values, options?)` | Deploy guard: required-in-prod keys, placeholders, weak/short secrets, localhost & plain-http URLs, debug flags, `NODE_ENV` — `{ ok, errors, warnings }` with codes |
 | `mergeEnv(...sources)` | Layer `.env` sources (later wins) with override list and per-key provenance |
+| `expandEnv(input, options?)` | Resolve `$VAR` / `${VAR}` / `${VAR:-default}` between values → `{ values, expanded, unresolved, cycles, ok }`; single-quoted values and `\$` stay literal; `env` / `preferEnv` options |
+| `generateExample(text, options?)` | Build a `.env.example` from a `.env`: values blanked, comments/layout/`export` kept; `keep`, `placeholder` |
 | `inferSchema(values)` | Guess a `validateEnv` schema (port/url/email/boolean/…) from an existing `.env`; secret keys get `minLength`, no values copied |
 
 Notes:
 
-- Variable expansion (`${VAR}`) is intentionally **not** performed.
+- `parseEnv` never expands `${VAR}`; call `expandEnv` when you want it.
 - Duplicate keys: last value wins, key reported in `duplicates`.
 - Secret detection is heuristic: it catches common accidents, it is
   not a guarantee. Rotate any secret that was ever committed.
@@ -156,6 +167,12 @@ npm test   # node --test, no dependencies to install
 ## License
 
 [MIT](LICENSE)
+
+## What's new in 1.3.0
+
+`expandEnv` (dotenv-style `${VAR}` / `${VAR:-default}` expansion with
+unresolved/circular reporting), `generateExample` (.env → .env.example),
+and CLI `expand`, `example`, `watch`.
 
 ## What's new in 1.2.0
 

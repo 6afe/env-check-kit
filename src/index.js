@@ -108,7 +108,7 @@ function parseValue(firstChunk, lines, startIndex) {
  *
  * @returns {{
  *   values: Record<string, string>,
- *   entries: Array<{key: string, value: string, line: number,
+ *   entries: Array<{key: string, value: string, line: number, endLine: number,
  *     exported: boolean, quote: string|null, comment: string|null}>,
  *   comments: Array<{line: number, text: string}>,
  *   duplicates: string[],
@@ -153,7 +153,7 @@ export function parseEnv(text) {
         const key = bare[2];
         entries.push({
           key, value: "", line: lineNumber,
-          exported: Boolean(bare[1]), quote: null, comment: null,
+          exported: Boolean(bare[1]), quote: null, comment: null, endLine: lineNumber,
         });
         if (Object.hasOwn(values, key) && !duplicates.includes(key)) duplicates.push(key);
         setValue(values, key, "");
@@ -175,6 +175,7 @@ export function parseEnv(text) {
       exported: Boolean(exportPrefix),
       quote: parsed.quote,
       comment: parsed.comment,
+      endLine: lineNumber + parsed.consumed,
     });
     if (Object.hasOwn(values, key) && !duplicates.includes(key)) duplicates.push(key);
     setValue(values, key, parsed.value);
@@ -801,6 +802,128 @@ export function inferSchema(values, options = {}) {
   return schema;
 }
 
+const REFERENCE_PATTERN =
+  /\\\$|\$\{([A-Za-z_][A-Za-z0-9_.]*)(?:(:?-)([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
+
+/**
+ * Expand variable references (`$VAR`, `${VAR}`, `${VAR:-default}`,
+ * `${VAR-default}`) between values, like dotenv-expand. `\$` is a literal
+ * dollar sign, and single-quoted values are never expanded (when the
+ * input is text or a parse result, which know the quote style).
+ * Reference names are shell-style (letters, digits, `_`, `.`); keys with
+ * `-` can be defined but not referenced.
+ *
+ * References resolve against the file first, then `options.env` (e.g.
+ * `process.env`); set `preferEnv: true` to flip that. Undefined
+ * references become "" and are reported in `unresolved`; circular
+ * references are reported in `cycles`. The report names keys only and
+ * never echoes values.
+ *
+ * @returns {{values: Record<string,string>, expanded: string[],
+ *   unresolved: Array<{key: string, ref: string}>, cycles: string[][],
+ *   ok: boolean}}
+ */
+export function expandEnv(input, options = {}) {
+  const external = options.env ?? {};
+  const preferEnv = Boolean(options.preferEnv);
+  const quotes = new Map();
+  if (typeof input === "string") input = parseEnv(input);
+  if (input && !(input instanceof Map) && Array.isArray(input.entries) && input.values) {
+    for (const entry of input.entries) quotes.set(entry.key, entry.quote);
+  }
+  const source = toValues(input);
+
+  const done = new Map();
+  const stack = [];
+  const unresolved = [];
+  const cycles = [];
+  const expanded = [];
+
+  const lookup = (key, name, optional) => {
+    if (preferEnv && Object.hasOwn(external, name)) return String(external[name]);
+    if (Object.hasOwn(source, name)) return resolve(name);
+    if (Object.hasOwn(external, name)) return String(external[name]);
+    if (!optional && !unresolved.some((u) => u.key === key && u.ref === name)) {
+      unresolved.push({ key, ref: name });
+    }
+    return undefined;
+  };
+
+  const expandText = (key, text) =>
+    text.replace(REFERENCE_PATTERN, (match, braced, op, fallback, bare) => {
+      if (match === "\\$") return "$";
+      const name = braced ?? bare;
+      const found = lookup(key, name, op !== undefined);
+      if (op === undefined) return found ?? "";
+      const missing = found === undefined || (op === ":-" && found === "");
+      return missing ? expandText(key, fallback) : found;
+    });
+
+  function resolve(key) {
+    if (done.has(key)) return done.get(key);
+    if (stack.includes(key)) {
+      cycles.push([...stack.slice(stack.indexOf(key)), key]);
+      return "";
+    }
+    const raw = source[key] == null ? "" : String(source[key]);
+    if (quotes.get(key) === "single") {
+      done.set(key, raw);
+      return raw;
+    }
+    stack.push(key);
+    const value = expandText(key, raw);
+    stack.pop();
+    done.set(key, value);
+    if (value !== raw) expanded.push(key);
+    return value;
+  }
+
+  const values = {};
+  for (const key of Object.keys(source)) setValue(values, key, resolve(key));
+  return {
+    values, expanded, unresolved, cycles,
+    ok: unresolved.length === 0 && cycles.length === 0,
+  };
+}
+
+/**
+ * Generate a `.env.example` from a real `.env`: values are blanked (or
+ * replaced by `options.placeholder`), while comments, blank lines, key
+ * order and the `export` prefix are kept. Keys in `options.keep` keep
+ * their value — use that only for non-secret settings. Secret values
+ * never reach the output; duplicate keys collapse to the first.
+ */
+export function generateExample(text, options = {}) {
+  const source = assertString(text).replace(/^﻿/, "");
+  const keep = new Set(options.keep ?? []);
+  const placeholder = options.placeholder ?? "";
+  const parsed = parseEnv(source);
+  const lines = source.split(/\r\n|\r|\n/);
+  const starts = new Map(parsed.entries.map((entry) => [entry.line, entry]));
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const entry = starts.get(i + 1);
+    if (!entry) {
+      out.push(lines[i].trim());
+      continue;
+    }
+    i = entry.endLine - 1;
+    if (seen.has(entry.key)) continue;
+    seen.add(entry.key);
+    let value = placeholder;
+    if (keep.has(entry.key)) {
+      value = entry.quote === null && /^[^\s#"'`\\]*$/.test(entry.value)
+        ? entry.value
+        : quoteValue(entry.value);
+    }
+    const comment = entry.comment ? ` # ${entry.comment}` : "";
+    out.push(`${entry.exported ? "export " : ""}${entry.key}=${value}${comment}`);
+  }
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out.length ? out.join("\n") + "\n" : "";
+}
+
 export default {
   parseEnv,
   stringifyEnv,
@@ -812,4 +935,6 @@ export default {
   checkProduction,
   mergeEnv,
   inferSchema,
+  expandEnv,
+  generateExample,
 };

@@ -5,6 +5,8 @@ export interface EnvEntry {
   exported: boolean;
   quote: "single" | "double" | "backtick" | null;
   comment: string | null;
+  /** Last physical line of the value (differs from `line` for multiline values). */
+  endLine: number;
 }
 
 export interface EnvComment {
@@ -169,6 +171,35 @@ export declare function inferSchema(
   options?: { minSecretLength?: number },
 ): EnvSchema;
 
+export interface ExpandOptions {
+  /** External variables to resolve against, e.g. `process.env`. */
+  env?: Record<string, string | undefined>;
+  /** Prefer `env` over the file when both define a name. */
+  preferEnv?: boolean;
+}
+
+export interface ExpandResult {
+  values: Record<string, string>;
+  /** Keys whose value changed through expansion. */
+  expanded: string[];
+  unresolved: Array<{ key: string; ref: string }>;
+  cycles: string[][];
+  ok: boolean;
+}
+
+/** Expand $VAR, ${VAR}, ${VAR:-default} references. Reports names only. */
+export declare function expandEnv(input: EnvInput, options?: ExpandOptions): ExpandResult;
+
+export interface ExampleOptions {
+  /** Keys whose value is kept (non-secret settings only). */
+  keep?: string[];
+  /** Text used instead of an empty value. */
+  placeholder?: string;
+}
+
+/** Build a .env.example from a .env: values blanked, comments and layout kept. */
+export declare function generateExample(text: string, options?: ExampleOptions): string;
+
 declare const raqib: {
   parseEnv: typeof parseEnv;
   stringifyEnv: typeof stringifyEnv;
@@ -180,5 +211,7 @@ declare const raqib: {
   checkProduction: typeof checkProduction;
   mergeEnv: typeof mergeEnv;
   inferSchema: typeof inferSchema;
+  expandEnv: typeof expandEnv;
+  generateExample: typeof generateExample;
 };
 export default raqib;

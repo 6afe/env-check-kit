@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   parseEnv,
   stringifyEnv,
@@ -328,7 +329,7 @@ test("redactEnv replaces unparseable lines", () => {
 
 // ---------- CLI ----------
 
-const CLI = new URL("../bin/env-check-kit.js", import.meta.url).pathname;
+const CLI = fileURLToPath(new URL("../bin/env-check-kit.js", import.meta.url));
 
 function tempEnvFiles(files) {
   const dir = mkdtempSync(join(tmpdir(), "env-check-kit-"));

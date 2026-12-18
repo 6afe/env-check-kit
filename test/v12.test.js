@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   diffEnv,
   checkProduction,
@@ -96,8 +97,8 @@ test("inferSchema guesses types and round-trips through validateEnv", () => {
 });
 
 test("raqib CLI: diff, prod, schema, legacy alias", () => {
-  const bin = new URL("../bin/raqib.js", import.meta.url).pathname;
-  const legacy = new URL("../bin/env-check-kit.js", import.meta.url).pathname;
+  const bin = fileURLToPath(new URL("../bin/raqib.js", import.meta.url));
+  const legacy = fileURLToPath(new URL("../bin/env-check-kit.js", import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), "raqib-"));
   const left = join(dir, "a.env");
   const right = join(dir, "b.env");
@@ -114,5 +115,5 @@ test("raqib CLI: diff, prod, schema, legacy alias", () => {
   assert.match(out, /production check passed/);
   const schema = JSON.parse(execFileSync("node", [bin, "schema", prod], { encoding: "utf8" }));
   assert.equal(schema.API_KEY.minLength, 16);
-  assert.equal(execFileSync("node", [legacy, "--version"], { encoding: "utf8" }).trim(), "1.2.0");
+  assert.equal(execFileSync("node", [legacy, "--version"], { encoding: "utf8" }).trim(), "1.3.0");
 });
